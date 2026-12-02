@@ -4,6 +4,13 @@ content controls, protection, fields (PAGE, NUMPAGES, TOC, SEQ), headers/footers
 import re, zipfile
 from lxml import etree
 
+# Files come from AI agents and users, so never expand entities or fetch over the network.
+_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
+
+
+def _xml(data):
+    return etree.fromstring(data, _PARSER)
+
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": W, "w14": "http://schemas.microsoft.com/office/word/2010/wordml",
       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -24,7 +31,7 @@ def text_of(el, deleted=False):
 
 def styles(z):
     if "word/styles.xml" not in z.namelist(): return {}
-    root = etree.fromstring(z.read("word/styles.xml"))
+    root = _xml(z.read("word/styles.xml"))
     return {s.get(q("w:styleId")): (s.find("w:name", NS).get(q("w:val")) if s.find("w:name", NS) is not None else s.get(q("w:styleId")))
             for s in root.iter(q("w:style"))}
 
@@ -84,7 +91,7 @@ def table_facts(t, S):
 
 def inspect(path):
     z = zipfile.ZipFile(path); names = z.namelist(); S = styles(z)
-    doc = etree.fromstring(z.read("word/document.xml")); body = doc.find("w:body", NS)
+    doc = _xml(z.read("word/document.xml")); body = doc.find("w:body", NS)
     blocks = []
     for el in body:
         if el.tag == q("w:p"): blocks.append(para_facts(el, S))
@@ -95,7 +102,7 @@ def inspect(path):
     dels = [{"author": e.get(q("w:author")), "text": "".join((t.text or "") for t in e.iter(q("w:delText")))[:300]} for e in doc.iter(q("w:del"))]
     comments = []
     if "word/comments.xml" in names:
-        for c in etree.fromstring(z.read("word/comments.xml")).iter(q("w:comment")):
+        for c in _xml(z.read("word/comments.xml")).iter(q("w:comment")):
             comments.append({"id": c.get(q("w:id")), "author": c.get(q("w:author")), "text": text_of(c)[:500]})
     anchors = {}
     for p in doc.iter(q("w:p")):
@@ -117,13 +124,13 @@ def inspect(path):
                      "text": text_of(s.find("w:sdtContent", NS))[:120] if s.find("w:sdtContent", NS) is not None else ""})
     prot = None
     if "word/settings.xml" in names:
-        dp = etree.fromstring(z.read("word/settings.xml")).find("w:documentProtection", NS)
+        dp = _xml(z.read("word/settings.xml")).find("w:documentProtection", NS)
         if dp is not None: prot = {"edit": dp.get(q("w:edit")), "enforcement": dp.get(q("w:enforcement")), "password": any("hash" in k.lower() or "salt" in k.lower() for k in dp.attrib)}
     hf = {}
     for n in names:
         m = re.match(r"word/(header|footer)\d+\.xml$", n)
         if m:
-            root = etree.fromstring(z.read(n)); hf.setdefault(m.group(1), []).append({"text": text_of(root)[:300], "fields": fields_in(root)})
+            root = _xml(z.read(n)); hf.setdefault(m.group(1), []).append({"text": text_of(root)[:300], "fields": fields_in(root)})
     sect = body.find("w:sectPr", NS)
     pg = {}
     if sect is not None:
@@ -132,12 +139,12 @@ def inspect(path):
         if pm is not None: pg.update({k: int(pm.get(q("w:" + k)) or 0) for k in ("left", "right", "top", "bottom")})
     foot = []
     if "word/footnotes.xml" in names:
-        for f in etree.fromstring(z.read("word/footnotes.xml")).iter(q("w:footnote")):
+        for f in _xml(z.read("word/footnotes.xml")).iter(q("w:footnote")):
             if f.get(q("w:type")) in (None, "normal"): foot.append(text_of(f)[:200])
     links = []
     rels = {}
     if "word/_rels/document.xml.rels" in names:
-        for r in etree.fromstring(z.read("word/_rels/document.xml.rels")).iter(REL):
+        for r in _xml(z.read("word/_rels/document.xml.rels")).iter(REL):
             rels[r.get("Id")] = (r.get("Target"), r.get("TargetMode"))
     for h in doc.iter(q("w:hyperlink")):
         rid = h.get(q("r:id")); links.append({"text": text_of(h)[:120], "target": rels.get(rid, (None,))[0] if rid else None, "anchor": h.get(q("w:anchor"))})
@@ -145,7 +152,7 @@ def inspect(path):
     images = sum(1 for _ in doc.iter(q("w:drawing"))) + sum(1 for _ in doc.iter(q("w:pict")))
     dd = {}
     if "word/styles.xml" in names:
-        sr = etree.fromstring(z.read("word/styles.xml"))
+        sr = _xml(z.read("word/styles.xml"))
         rp = sr.find("w:docDefaults/w:rPrDefault/w:rPr", NS)
         if rp is not None:
             dd["sz"] = int(wv(rp, "w:sz")) / 2 if wv(rp, "w:sz") and wv(rp, "w:sz").isdigit() else None
