@@ -6,8 +6,8 @@ authors:
   - family-names: Saran
     given-names: Daljeet
     affiliation: Motif Platforms
-version: 0.1.1
-date-released: 2026-11-14
+version: 0.1.2
+date-released: 2026-12-02
 license: MIT
 repository-code: "https://github.com/motifplatforms/aspera-grader-kit"
 url: "https://www.motifplatforms.com/insights"
