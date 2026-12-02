@@ -4,6 +4,13 @@ source lines and speaker notes. Reads the XML directly, so it needs no PowerPoin
 import hashlib, os, re, zipfile
 from lxml import etree
 
+# Files come from AI agents and users, so never expand entities or fetch over the network.
+_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
+
+
+def _xml(data):
+    return etree.fromstring(data, _PARSER)
+
 NS = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
       "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
       "c": "http://schemas.openxmlformats.org/drawingml/2006/chart",
@@ -52,8 +59,8 @@ def slide_parts(z):
     s = [n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)]
     by_name = sorted(s, key=lambda n: int(re.findall(r"\d+", n)[-1]))
     try:
-        pres = etree.fromstring(z.read("ppt/presentation.xml"))
-        rl = {r.get("Id"): r.get("Target") for r in etree.fromstring(z.read("ppt/_rels/presentation.xml.rels")).iter(REL)}
+        pres = _xml(z.read("ppt/presentation.xml"))
+        rl = {r.get("Id"): r.get("Target") for r in _xml(z.read("ppt/_rels/presentation.xml.rels")).iter(REL)}
         order = []
         for sid in pres.iter("{%s}sldId" % NS["p"]):
             t = rl.get(sid.get("{%s}id" % NS["r"]))
@@ -68,7 +75,7 @@ def rels(z, part):
     d, f = os.path.split(part); rp = d + "/_rels/" + f + ".rels"
     if rp not in z.namelist(): return {}
     out = {}
-    for r in etree.fromstring(z.read(rp)).iter(REL):
+    for r in _xml(z.read(rp)).iter(REL):
         if r.get("TargetMode") == "External": continue
         out[r.get("Id")] = (os.path.normpath(os.path.join(d, r.get("Target"))).replace("\\", "/"), r.get("Type", "").rsplit("/", 1)[-1])
     return out
@@ -89,11 +96,11 @@ def numbers_in(text):
 
 def inspect(path):
     z = zipfile.ZipFile(path)
-    pres = etree.fromstring(z.read("ppt/presentation.xml"))
+    pres = _xml(z.read("ppt/presentation.xml"))
     sz = pres.find("p:sldSz", NS); W, H = int(sz.get("cx")), int(sz.get("cy"))
     slides, all_text, all_nums, hashes = [], [], [], []
     for i, sp in enumerate(slide_parts(z), 1):
-        xml = z.read(sp); root = etree.fromstring(xml); rl = rels(z, sp)
+        xml = z.read(sp); root = _xml(xml); rl = rels(z, sp)
         hashes.append(hashlib.sha1(xml).hexdigest())
         texts = ["".join(t.itertext()) for t in root.iter("{%s}p" % NS["a"])]
         text = "\n".join(t for t in texts if t.strip())
@@ -106,7 +113,7 @@ def inspect(path):
                 tgt = rl.get(ch.get("{%s}id" % NS["r"]), (None,))[0]
                 if tgt and tgt in z.namelist():
                     if any(t in ("package", "oleObject") for _, t in rels(z, tgt).values()): embedded += 1
-                    cx = etree.fromstring(z.read(tgt))
+                    cx = _xml(z.read(tgt))
                     chart_nums += [float(v.text) for v in cx.iter("{%s}v" % NS["c"]) if re.match(r"^-?\d+\.?\d*(E-?\d+)?$", v.text or "")]
             if gf.find(".//a:tbl", NS) is not None: tables += 1
         for pic in root.iter("{%s}pic" % NS["p"]):
